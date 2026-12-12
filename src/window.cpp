@@ -76,7 +76,7 @@ QString connectionType(const QJsonObject &d) {
 }
 QString driveStatus(const QJsonObject &r, bool critical, bool unread) {
     const auto d = r.value("sample").toObject();
-    if (!r.value("monitored").toBool(true)) return "Monitoring off";
+    if (!r.value("monitored").toBool()) return "Monitoring off";
     if (!r.value("connected").toBool()) return "Disconnected";
     if (critical) return "Critical";
     if (!r.value("active").toObject().isEmpty()) return "Warning";
@@ -488,14 +488,18 @@ void Window::poll() {
     if (!m_stateError.isEmpty()) notifications = m_monitor.unavailable(m_stateError, now, policy());
     else if (m_demo) {
         auto sample = demoSnapshot();
-        if (m_demoWarning) {
-            // Seed a stable baseline before displaying a later synthetic change.
-            if (m_monitor.drives().isEmpty()) {
-                sample["collected_at"] = now - 120;
-                m_monitor.update(sample, now - 120, policy());
-                sample["collected_at"] = now;
+        auto drives = sample.value("drives").toArray();
+        if (m_monitor.drives().isEmpty()) {
+            sample["collected_at"] = now - 120;
+            m_monitor.update(sample, now - 120, policy());
+            for (const auto value : drives) {
+                const auto drive = value.toObject();
+                if (!drive.contains("error")) m_monitor.setMonitored(drive.value("id").toString(), true);
             }
-            auto drives = sample.value("drives").toArray();
+            m_monitor.update(sample, now - 120, policy());
+            sample["collected_at"] = now;
+        }
+        if (m_demoWarning) {
             auto drive = drives[1].toObject();
             drive["counters"] = QJsonObject{{"media_errors", "1137"}};
             drive["temperature"] = 78;
@@ -559,7 +563,7 @@ void Window::render() {
         ? QString("Attention needed · %1 unread alerts").arg(m_monitor.unreadCount()) : "Attention needed") : quietStatus);
     const auto readings = m_monitor.drives();
     int monitoredCount = 0;
-    for (const auto v : readings) monitoredCount += v.toObject().value("monitored").toBool(true);
+    for (const auto v : readings) monitoredCount += v.toObject().value("monitored").toBool();
     QString subtitle = m_demo ? "Preview · Sample drives" : QString("%1 of %2 drives monitored").arg(monitoredCount).arg(readings.size());
     if (!m_monitor.state().value("global").toObject().isEmpty()) subtitle += " · " + m_monitor.coverage();
     const auto stamp = m_monitor.state().value("collected_at").toInteger();
@@ -583,7 +587,7 @@ void Window::render() {
         const auto active = r.value("active").toObject();
         bool critical = false;
         for (const auto c : active) critical |= c.toObject().value("level").toString() == "critical";
-        const bool monitored = r.value("monitored").toBool(true);
+        const bool monitored = r.value("monitored").toBool();
         bool unread = false;
         for (const auto e : m_monitor.events())
             if (e.toObject().value("drive_id") == r.value("id") && !e.toObject().value("acknowledged").toBool()) unread = true;
@@ -643,7 +647,7 @@ void Window::renderMini() {
     for (const auto v : m_monitor.drives()) {
         auto r = v.toObject(); auto d = r.value("sample").toObject();
         const auto id = r.value("id").toString();
-        if (!r.value("monitored").toBool(true)) continue;
+        if (!r.value("monitored").toBool()) continue;
         seen.insert(id);
         if (!m_miniRows.contains(id)) {
             MiniDriveRow row;
@@ -741,7 +745,7 @@ void Window::details() {
         m_summaryFields["Status"]->setText(driveStatus(r, critical, unread));
         m_summaryFields["Temperature"]->setText(!d.contains("error") && d.contains("temperature")
             ? temperatureText(d.value("temperature").toDouble()) : "Unavailable");
-        m_summaryFields["Monitoring"]->setText(r.value("monitored").toBool(true) ? "On" : "Off");
+        m_summaryFields["Monitoring"]->setText(r.value("monitored").toBool() ? "On" : "Off");
         m_summaryFields["Capacity"]->setText(capacity(d));
         m_summaryFields["Connection"]->setText(connectionType(d));
         m_summaryFields["Connection speed"]->setText(r.value("connected").toBool()
@@ -752,7 +756,7 @@ void Window::details() {
         else if (d.contains("error")) message << (d.value("external").toBool()
             ? "SMART monitoring is unavailable through this USB connection. Drive health cannot be assessed."
             : "Health readings are unavailable. See Technical details for the last readings and diagnostics.");
-        else if (active.isEmpty()) message << (r.value("monitored").toBool(true)
+        else if (active.isEmpty()) message << (r.value("monitored").toBool()
             ? "No new health concerns detected." : "Monitoring is off for this drive.");
         for (const auto c : active) message << c.toObject().value("message").toString();
         m_detailMessage->setText(message.join("\n"));

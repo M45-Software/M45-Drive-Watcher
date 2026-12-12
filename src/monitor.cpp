@@ -13,6 +13,25 @@ QJsonObject condition(const QString &message, const QString &level = "warning") 
 QString name(const QJsonObject &d) {
     return d.value("model").toString() + " (" + d.value("device").toString() + ")";
 }
+bool matchesConnectedPath(const QJsonObject &record, const QJsonObject &drive) {
+    const auto sample = record.value("sample").toObject();
+    const auto oldSerial = sample.value("serial").toString();
+    const auto newSerial = drive.value("serial").toString();
+    return record.value("connected").toBool() && sample.value("device") == drive.value("device")
+        && (oldSerial.isEmpty() || newSerial.isEmpty() || oldSerial == newSerial);
+}
+bool hostsSystemFilesystem(const QJsonObject &drive) {
+    static const QSet<QString> systemMounts{"/", "/boot", "/boot/efi", "/efi", "/etc", "/home", "/usr", "/var"};
+    const auto hasSystemMount = [](const QJsonObject &filesystem) {
+        for (const auto mount : filesystem.value("mountpoints").toArray())
+            if (systemMounts.contains(mount.toString())) return true;
+        return false;
+    };
+    if (hasSystemMount(drive)) return true;
+    for (const auto partition : drive.value("partitions").toArray())
+        if (hasSystemMount(partition.toObject())) return true;
+    return false;
+}
 const QMap<QString, QString> watched = {
     {"media_errors", "media/data integrity errors"}, {"uncorrectable", "reported uncorrectable errors"},
     {"reallocated", "reallocated sectors/blocks"}, {"pending", "pending sectors"},
@@ -23,6 +42,9 @@ const QMap<QString, QString> watched = {
 
 Monitor::Monitor(QJsonObject saved) : m_state(std::move(saved)) {
     m_state["version"] = 1;
+    const auto records = m_state.value("drives").toObject();
+    for (auto it = records.begin(); it != records.end(); ++it)
+        if (!it.value().toObject().value("monitored").isBool()) setMonitored(it.key(), false);
 }
 
 void Monitor::event(const QString &id, const QString &key, const QString &message, const QString &level,
@@ -100,7 +122,7 @@ QStringList Monitor::unavailable(const QString &reason, qint64 now, const Policy
     QStringList notices;
     const auto records = m_state.value("drives").toObject();
     bool selected = records.isEmpty();
-    for (const auto v : records) selected |= v.toObject().value("monitored").toBool(true);
+    for (const auto v : records) selected |= v.toObject().value("monitored").toBool();
     if (!selected) {
         m_state["global"] = QJsonObject();
         m_state["coverage"] = "No drives selected for monitoring.";
@@ -126,6 +148,7 @@ QStringList Monitor::update(const QJsonObject &snapshot, qint64 now, const Polic
 
     QStringList notices;
     auto records = m_state.value("drives").toObject();
+    const bool firstSetup = !m_state.contains("drives");
     QSet<QString> seen;
     bool incomplete = false;
     int selected = 0;
@@ -146,17 +169,18 @@ QStringList Monitor::update(const QJsonObject &snapshot, qint64 now, const Polic
         // Recover identity after a previous SMART failure, including renamed devices.
         if (!records.contains(id)) {
             for (auto it = records.begin(); it != records.end(); ++it) {
-                auto sample = it.value().toObject().value("sample").toObject();
+                const auto record = it.value().toObject();
+                const auto sample = record.value("sample").toObject();
                 if ((!d.value("system_id").toString().isEmpty() && sample.value("system_id") == d.value("system_id")) ||
-                    (sample.value("model") == "Unknown drive" && sample.value("device") == d.value("device"))) {
+                    (sample.value("model") == "Unknown drive" && matchesConnectedPath(record, d))) {
                     id = it.key(); d["id"] = id; break;
                 }
             }
         }
-        // A timed-out drive may have no serial; associate it with its last known path.
+        // A timed-out drive may have no serial. Use the path only while the same drive could still be connected.
         if (d.contains("error") && !records.contains(id)) {
             for (auto it = records.begin(); it != records.end(); ++it)
-                if (it.value().toObject().value("sample").toObject().value("device") == d.value("device")) {
+                if (matchesConnectedPath(it.value().toObject(), d)) {
                     id = it.key();
                     d["id"] = id;
                     break;
@@ -164,18 +188,13 @@ QStringList Monitor::update(const QJsonObject &snapshot, qint64 now, const Polic
         }
         seen.insert(id);
         auto record = records.value(id).toObject();
-        if (!record.contains("monitored")) {
-            const bool unsupported = d.value("smart_support") == "unsupported" ||
-                (d.value("external").toBool() && d.contains("error"));
-            record["monitored"] = !unsupported;
-            if (unsupported) acknowledgeDrive(id);
-        }
+        if (!record.contains("monitored")) record["monitored"] = firstSetup && hostsSystemFilesystem(d);
         const auto previous = record.value("sample").toObject();
         const bool baseline = !record.contains("sample") || record.value("reset_baseline").toBool();
         record["id"] = id;
         record["connected"] = true;
         record["last_seen"] = collected;
-        if (!record.value("monitored").toBool(true)) {
+        if (!record.value("monitored").toBool()) {
             record["sample"] = d;
             record["active"] = QJsonObject();
             record.remove("read_failure_since");
@@ -307,7 +326,7 @@ QStringList Monitor::update(const QJsonObject &snapshot, qint64 now, const Polic
         record["connected"] = false;
         record.remove("read_failure_since");
         record.remove("read_failure_last");
-        if (record.value("monitored").toBool(true)) {
+        if (record.value("monitored").toBool()) {
             ++selected;
             active(record, {{"missing", condition(name(record.value("sample").toObject()) + ": drive is no longer detected.")}},
                    now, policy, notices);

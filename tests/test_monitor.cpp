@@ -6,6 +6,7 @@ namespace {
 constexpr qint64 now = 100000;
 QJsonObject drive(const QString &errors = "1135", int temperature = 45) {
     return {{"id", "serial-970"}, {"device", "/dev/nvme0"}, {"model", "Test SSD"},
+            {"partitions", QJsonArray{QJsonObject{{"mountpoints", QJsonArray{"/"}}}}},
             {"passed", true}, {"temperature", temperature}, {"available_spare", 92},
             {"spare_threshold", 10}, {"percentage_used", 3},
             {"counters", QJsonObject{{"media_errors", errors}, {"command_errors", "5000"}}}};
@@ -77,6 +78,7 @@ private slots:
     void confirmedUnsupportedDoesNotProduceHealthAlerts() {
         Monitor m;
         auto d = drive(); d.remove("passed"); d.remove("temperature");
+        d.remove("partitions");
         d["smart_support"] = "unsupported"; d["error"] = "No SMART support";
         for (int i = 0; i < 40; ++i)
             QVERIFY(m.update(frame(d, now + i * 60), now + i * 60).isEmpty());
@@ -86,6 +88,7 @@ private slots:
     void externalDrivesSortLastAndSelectionSurvivesIdentityRecovery() {
         Monitor m;
         auto usb = drive(); usb["id"] = "usb"; usb["device"] = "/dev/sdb";
+        usb.remove("partitions");
         usb["model"] = "Unknown drive"; usb["external"] = true; usb["error"] = "Cannot open";
         auto f = frame(); f["drives"] = QJsonArray{usb, drive()};
         m.update(f, now);
@@ -115,20 +118,72 @@ private slots:
         QCOMPARE(sample.value("smart_support").toString(), QString("unsupported"));
         QCOMPARE(sample.value("partitions").toArray().first().toObject().value("label").toString(), QString("Comedy 3"));
     }
-    void unsupportedDefaultsOffButExplicitChoicesPersist() {
+    void firstSetupSelectsOnlySystemDrives() {
         Monitor m;
-        auto usb = drive(); usb["external"] = true; usb["error"] = "USB SMART unavailable";
-        m.update(frame(usb), now);
-        QVERIFY(!m.drives().first().toObject().value("monitored").toBool(true));
+        auto home = drive();
+        home["id"] = "home"; home["device"] = "/dev/sda";
+        home["partitions"] = QJsonArray{QJsonObject{{"mountpoints", QJsonArray{"/home"}}}};
+        auto archive = drive("0", 80);
+        archive["id"] = "archive"; archive["device"] = "/dev/sdb";
+        archive["partitions"] = QJsonArray{QJsonObject{{"mountpoints", QJsonArray{"/home/user/archive", "/mnt/boot"}}}};
+        auto f = frame();
+        f["drives"] = QJsonArray{drive(), home, archive};
+        QVERIFY(m.update(f, now).isEmpty());
         QVERIFY(!m.warning());
-        m.setMonitored("serial-970", true);
+        const auto records = m.state().value("drives").toObject();
+        QCOMPARE(records.value("serial-970").toObject().value("monitored").toBool(), true);
+        QCOMPARE(records.value("home").toObject().value("monitored").toBool(), true);
+        QCOMPARE(records.value("archive").toObject().value("monitored").toBool(true), false);
+    }
+    void newDrivesStayUncheckedAfterSetupAndRestart() {
+        Monitor m;
+        m.update(frame(), now);
+        m.setMonitored("serial-970", false);
+        auto boot = drive("0", 80);
+        boot["id"] = "boot"; boot["device"] = "/dev/sdb";
+        boot.remove("partitions");
+        boot["mountpoints"] = QJsonArray{"/boot"};
+        auto f = frame(drive(), now + 60);
+        f["drives"] = QJsonArray{drive(), boot};
         Monitor restored(m.state());
-        restored.update(frame(usb, now + 60), now + 60);
-        QVERIFY(restored.drives().first().toObject().value("monitored").toBool());
-        Monitor internal;
-        usb["external"] = false;
-        internal.update(frame(usb), now);
-        QVERIFY(internal.drives().first().toObject().value("monitored").toBool());
+        QVERIFY(restored.update(f, now + 60).isEmpty());
+        const auto records = restored.state().value("drives").toObject();
+        QCOMPARE(records.value("serial-970").toObject().value("monitored").toBool(true), false);
+        QCOMPARE(records.value("boot").toObject().value("monitored").toBool(true), false);
+        QCOMPARE(restored.coverage(), QString("No drives selected for monitoring."));
+        restored.setMonitored("boot", true);
+        Monitor optedIn(restored.state());
+        f["collected_at"] = now + 120;
+        QCOMPARE(optedIn.update(f, now + 120).size(), 1);
+        QVERIFY(optedIn.state().value("drives").toObject().value("boot").toObject().value("monitored").toBool());
+    }
+    void legacyRecordsWithoutACheckboxStayUnchecked() {
+        Monitor m;
+        m.update(frame(drive("0", 80)), now);
+        auto saved = m.state();
+        auto records = saved.value("drives").toObject();
+        auto record = records.value("serial-970").toObject();
+        record.remove("monitored");
+        records["serial-970"] = record;
+        saved["drives"] = records;
+        Monitor restored(saved);
+        QVERIFY(restored.update(frame(drive("0", 80), now + 60), now + 60).isEmpty());
+        QVERIFY(!restored.warning());
+        QCOMPARE(restored.events().size(), 1);
+    }
+    void replacementDoesNotInheritSelectionFromReusedDevicePath() {
+        Monitor m;
+        auto original = drive();
+        original["serial"] = "original";
+        m.update(frame(original), now);
+        auto replacement = drive("0", 80);
+        replacement["id"] = "replacement"; replacement["serial"] = "replacement";
+        replacement["error"] = "SMART read failed";
+        m.update(frame(replacement, now + 60), now + 60);
+        const auto records = m.state().value("drives").toObject();
+        QCOMPARE(records.size(), 2);
+        QVERIFY(!records.value("serial-970").toObject().value("connected").toBool());
+        QVERIFY(!records.value("replacement").toObject().value("monitored").toBool(true));
     }
     void historicalCountsAreBaseline() {
         Monitor m;

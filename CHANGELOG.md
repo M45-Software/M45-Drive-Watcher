@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.15
+
+- Select only drives with system mount points during first-time setup. Newly discovered drives start unchecked after setup, and saved checkbox choices carry forward.
+
 ## 0.1.14
 
 - Stop unrelated desktop notification clicks from opening M45 Drive Watcher on KDE. Open the app using the tray controls; notification clicks no longer activate the window.
