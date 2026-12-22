@@ -557,6 +557,7 @@ void Window::save() {
 void Window::render() {
     const bool warn = m_monitor.warning() || m_saveFailed;
     const QString quietStatus = m_monitor.coverage().startsWith("Waiting for the first drive readings") ? "Waiting for first drive readings"
+        : m_monitor.coverage().startsWith("Waiting for fresh drive readings") ? m_monitor.coverage()
         : m_monitor.coverage() == "No drives selected for monitoring." ? "Monitoring paused"
         : m_monitor.coverage().contains("unsupported") ? "Some health readings are unavailable" : "No new health concerns";
     m_status->setText(warn ? (m_monitor.unreadCount() > 0

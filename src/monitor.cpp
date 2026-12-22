@@ -1,6 +1,14 @@
 #include "monitor.h"
 #include <QSet>
 #include <algorithm>
+#include <time.h>
+
+BootClocks BootClocks::current() {
+    timespec awake{}, boot{};
+    if (clock_gettime(CLOCK_MONOTONIC, &awake) || clock_gettime(CLOCK_BOOTTIME, &boot))
+        return {};
+    return {awake.tv_sec, boot.tv_sec};
+}
 
 QString displayTemperature(double celsius) {
     return QString("%1°C / %2°F").arg(qRound(celsius)).arg(qRound(celsius * 9.0 / 5.0 + 32.0));
@@ -136,13 +144,29 @@ QStringList Monitor::unavailable(const QString &reason, qint64 now, const Policy
     return notices;
 }
 
-QStringList Monitor::update(const QJsonObject &snapshot, qint64 now, const Policy &policy) {
+QStringList Monitor::update(const QJsonObject &snapshot, qint64 now, const Policy &policy, BootClocks clocks) {
     if (snapshot.value("version").toInt() != 1 || !snapshot.value("drives").isArray()
         || !snapshot.value("collected_at").isDouble())
         return unavailable("Collector data is invalid or uses an unsupported version.", now, policy);
     const qint64 collected = snapshot.value("collected_at").toInteger();
-    if (collected > now + 60 || now - collected > policy.staleSeconds)
+    if (collected > now + 60 || collected < now - policy.staleSeconds) {
+        // Snapshots live in /run, so both clocks refer to this boot. Require
+        // evidence of sleep, allowing for rounding to whole seconds. A clock
+        // adjustment alone or a legacy snapshot keeps the usual stale warning.
+        const auto awake = snapshot.value("monotonic_seconds").toInteger(-1);
+        const auto boot = snapshot.value("boottime_seconds").toInteger(-1);
+        if (collected > 0 && collected < now && awake >= 0 && boot >= awake
+            && clocks.monotonic >= awake && clocks.boottime >= boot) {
+            const auto awakeAge = clocks.monotonic - awake;
+            const auto bootAge = clocks.boottime - boot;
+            if (bootAge - awakeAge > 2 && awakeAge <= policy.staleSeconds
+                && qAbs(now - collected - bootAge) <= 2) {
+                m_state["coverage"] = "Waiting for fresh drive readings after sleep.";
+                return {};
+            }
+        }
         return unavailable("Drive readings are stale. Check the collector service.", now, policy);
+    }
     if (snapshot.value("drives").toArray().isEmpty() && m_state.value("drives").toObject().isEmpty())
         return unavailable("No drives were detected. Monitoring coverage is unavailable.", now, policy);
 

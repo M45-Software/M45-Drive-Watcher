@@ -276,6 +276,40 @@ private slots:
         auto messages = m.update(frame(drive("0"), now + 120), now + 120);
         QCOMPARE(messages.size(), 1); QVERIFY(messages[0].contains("decreased"));
     }
+    void sleepWaitsForFreshReadingsWithoutChangingBaselines() {
+        Monitor m;
+        auto old = frame();
+        old["monotonic_seconds"] = 100;
+        old["boottime_seconds"] = 600;
+        m.update(old, now);
+        const auto before = m.drives();
+        QVERIFY(m.update(old, now + 3630, {}, {130, 4230}).isEmpty());
+        QVERIFY(m.coverage().contains("after sleep"));
+        QVERIFY(!m.warning());
+        QVERIFY(m.events().isEmpty());
+        QCOMPARE(m.drives(), before);
+        QCOMPARE(m.update(frame(drive("1136"), now + 3660), now + 3660).size(), 1);
+        QVERIFY(!m.coverage().contains("after sleep"));
+    }
+    void repeatedSleepDoesNotRestartStaleTimeout() {
+        Monitor m;
+        auto old = frame();
+        old["monotonic_seconds"] = 100;
+        old["boottime_seconds"] = 100;
+        m.update(old, now);
+        QVERIFY(m.update(old, now + 3750, {}, {250, 3850}).isEmpty());
+        Monitor restarted(m.state());
+        QVERIFY(restarted.update(old, now + 7500, {}, {400, 7600}).isEmpty());
+        QVERIFY(!restarted.update(old, now + 7501, {}, {401, 7601}).isEmpty());
+        QVERIFY(restarted.warning());
+    }
+    void wallClockJumpIsNotSleep() {
+        Monitor m;
+        auto old = frame();
+        old["monotonic_seconds"] = 100;
+        old["boottime_seconds"] = 100;
+        QVERIFY(!m.update(old, now + 3600, {}, {120, 120}).isEmpty());
+    }
     void staleInvalidAndEmptyNeverShowHealthy() {
         Monitor m; m.update(frame(), now);
         QVERIFY(!m.update(frame(), now + 301).isEmpty());

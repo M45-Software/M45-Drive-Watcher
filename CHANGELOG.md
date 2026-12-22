@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.16
+
+- Exclude laptop sleep from the five-minute stale-reading timeout. Show a waiting message after wake while preserving existing alerts.
+
 ## 0.1.15
 
 - Select only drives with system mount points during first-time setup. Newly discovered drives start unchecked after setup, and saved checkbox choices carry forward.

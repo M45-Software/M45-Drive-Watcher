@@ -4,6 +4,13 @@
 #include <QMap>
 #include <QStringList>
 
+// Linux boot time includes suspend, monotonic time counts only time awake.
+struct BootClocks {
+    qint64 monotonic = -1;
+    qint64 boottime = -1;
+    static BootClocks current();
+};
+
 struct Policy {
     int warm = 65;
     int hot = 75;
@@ -18,7 +25,8 @@ QString displayTemperature(double celsius);
 class Monitor {
 public:
     explicit Monitor(QJsonObject saved = {});
-    QStringList update(const QJsonObject &snapshot, qint64 now, const Policy &policy = {});
+    QStringList update(const QJsonObject &snapshot, qint64 now, const Policy &policy = {},
+                       BootClocks clocks = BootClocks::current());
     QStringList unavailable(const QString &reason, qint64 now, const Policy &policy = {});
     QStringList missingCollector(qint64 uptime, qint64 now, const Policy &policy = {});
     void acknowledge();

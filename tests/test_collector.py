@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('collect', Path(__file__).parents[1] / 'collector/collect.py')
 c = importlib.util.module_from_spec(spec)
@@ -194,6 +195,15 @@ class CollectorTests(unittest.TestCase):
             self.assertEqual(c.link_metadata(str(leaf))['connection_speed'], '6.0 Gb/s')
             speed.write_text('<unknown>')
             self.assertNotIn('connection_speed', c.link_metadata(str(leaf)))
+
+    def test_snapshot_includes_both_boot_clocks(self):
+        with (patch.object(c, 'discover', return_value=[]),
+              patch.object(c, 'system_metadata', return_value={}),
+              patch.object(c, 'write_snapshot') as write):
+            c.main()
+        snapshot = write.call_args.args[0]
+        self.assertGreaterEqual(snapshot['monotonic_seconds'], 0)
+        self.assertGreaterEqual(snapshot['boottime_seconds'], snapshot['monotonic_seconds'])
 
     def test_atomic_snapshot(self):
         with tempfile.TemporaryDirectory() as path:

@@ -269,7 +269,10 @@ def main():
     # Bound parallelism so a slow/unresponsive drive doesn't block all the others.
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         drives = list(pool.map(lambda d: collect_one(*d, metadata=metadata.get(d[0])), devices))
-    write_snapshot(dict(version=1, collected_at=int(time.time()), drives=drives))
+    write_snapshot(dict(version=1, collected_at=int(time.time()),
+                        monotonic_seconds=int(time.monotonic()),
+                        boottime_seconds=int(time.clock_gettime(time.CLOCK_BOOTTIME)),
+                        drives=drives))
 
 
 if __name__ == '__main__':
