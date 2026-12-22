@@ -41,6 +41,19 @@ jobs:
         run: ctest --test-dir build --output-on-failure
       - name: Package
         run: cd build && cpack -G DEB
+      - name: Test the same package on Ubuntu 24.04 and 26.04
+        run: |
+          for version in 24.04 26.04; do
+            docker run --rm -v "$PWD/build:/packages:ro" \
+              -e DEBIAN_FRONTEND=noninteractive -e QT_QPA_PLATFORM=offscreen \
+              "ubuntu:$version" bash -euc '
+                apt-get update
+                apt-get install -y --no-install-recommends /packages/m45-drive-watcher_*_amd64.deb
+                m45-drive-watcher --version
+                timeout 30 m45-drive-watcher --demo --screenshot /tmp/overview.png
+                test -s /tmp/overview.png
+              '
+          done
       - name: Upload Debian package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

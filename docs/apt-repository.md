@@ -1,6 +1,6 @@
 # M45 Software signed APT repository
 
-Public archive: <https://m45software.com/apt/>. Suite: `stable`; component: `main`; architecture: `amd64` (including architecture-independent packages). Packages are currently built and tested on Ubuntu 24.04.
+Public archive: <https://m45software.com/apt/>. Suite: `stable`; component: `main`; architecture: `amd64` (including architecture-independent packages). Drive Watcher builds on Ubuntu 24.04. CI installs the same package and opens the demo on Ubuntu 24.04 and 26.04 before publication.
 
 ## Server layout
 

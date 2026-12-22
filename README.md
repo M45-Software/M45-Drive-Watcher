@@ -28,7 +28,7 @@ Screenshots show synthetic data using a consistent dark theme. Fonts and colors 
 
 ## Install from the signed APT repository
 
-The repository currently provides **amd64 packages built and tested on Ubuntu 24.04**. Other distributions are not yet tested.
+The repository currently provides **one amd64 package for Ubuntu 24.04 and 26.04**. CI builds it on 24.04 and tests installation and demo startup on both releases.
 
 Add the M45 Software public signing key and repository source using the setup package:
 

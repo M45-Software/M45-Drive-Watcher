@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.17
+
+- Support Ubuntu 24.04 and 26.04 with one amd64 package by accepting both sets of Qt dependency names.
+- Test installation and demo startup on both Ubuntu releases before publishing.
+
 ## 0.1.16
 
 - Exclude laptop sleep from the five-minute stale-reading timeout. Show a waiting message after wake while preserving existing alerts.
